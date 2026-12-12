@@ -238,7 +238,8 @@ spec:
             - name: nginx-cache
               mountPath: /var/cache/nginx
         - name: kvm-proxy
-          image: ghcr.io/dotcomrow/kvm-proxy:7a65641c8fe1f1d4c1b29ee2bf79453edf099b63
+          image: ghcr.io/dotcomrow/kvm-proxy:latest
+          imagePullPolicy: Always
           command:
             - /bin/sh
             - -c
