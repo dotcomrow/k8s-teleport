@@ -22,7 +22,7 @@ data:
       name: apple-preview-github
     spec:
       roles: [apple-preview-github-vault-app]
-      max_session_ttl: 15m
+      max_session_ttl: 900s
     ---
     kind: token
     version: v2
