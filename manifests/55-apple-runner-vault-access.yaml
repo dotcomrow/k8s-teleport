@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: apple-preview-github-teleport
+  name: apple-github-signing-teleport
   namespace: teleport
 data:
   resources.yaml: |
@@ -38,11 +38,45 @@ data:
             ref: refs/heads/prod
             ref_type: branch
             workflow: Apple signing Vault access
+    ---
+    kind: role
+    version: v7
+    metadata:
+      name: apple-production-github-vault-app
+    spec:
+      options:
+        max_session_ttl: 15m
+      allow:
+        app_labels:
+          app: vault
+    ---
+    kind: bot
+    version: v1
+    metadata:
+      name: apple-production-github
+    spec:
+      roles: [apple-production-github-vault-app]
+      max_session_ttl: 900s
+    ---
+    kind: token
+    version: v2
+    metadata:
+      name: apple-production-github
+    spec:
+      roles: [Bot]
+      bot_name: apple-production-github
+      join_method: github
+      github:
+        allow:
+          - repository: dotcomrow/cloudflare-shell-template-app
+            ref: refs/heads/prod
+            ref_type: branch
+            workflow: Apple production signing Vault access
 ---
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: apple-preview-github-teleport
+  name: apple-github-signing-teleport
   namespace: teleport
   annotations:
     argocd.argoproj.io/hook: PostSync
@@ -83,15 +117,15 @@ spec:
       volumes:
         - name: resources
           configMap:
-            name: apple-preview-github-teleport
+            name: apple-github-signing-teleport
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: apple-preview-github-vault
+  name: apple-github-signing-vault
   namespace: vault
 data:
-  policy.hcl: |
+  preview-policy.hcl: |
     path "secret/data/internal-preview-apple-team-id" {
       capabilities = ["read"]
     }
@@ -119,7 +153,7 @@ data:
     path "auth/token/revoke-self" {
       capabilities = ["update"]
     }
-  role.json: |
+  preview-role.json: |
     {
       "role_type": "jwt",
       "bound_audiences": ["vault-apple-internal-preview"],
@@ -140,11 +174,60 @@ data:
       "token_ttl": "5m",
       "token_explicit_max_ttl": "5m"
     }
+  production-policy.hcl: |
+    path "secret/data/internal-production-apple-team-id" {
+      capabilities = ["read"]
+    }
+    path "secret/data/internal-production-apple-connect-key-id" {
+      capabilities = ["read"]
+    }
+    path "secret/data/internal-production-apple-connect-issuer-id" {
+      capabilities = ["read"]
+    }
+    path "secret/data/internal-production-apple-connect-private-key" {
+      capabilities = ["read"]
+    }
+    path "secret/data/internal-production-apple-distribution-p12" {
+      capabilities = ["read"]
+    }
+    path "secret/data/internal-production-apple-distribution-password" {
+      capabilities = ["read"]
+    }
+    path "secret/data/internal-production-apple-provisioning-profile" {
+      capabilities = ["read"]
+    }
+    path "sys/capabilities-self" {
+      capabilities = ["update"]
+    }
+    path "auth/token/revoke-self" {
+      capabilities = ["update"]
+    }
+  production-role.json: |
+    {
+      "role_type": "jwt",
+      "bound_audiences": ["vault-apple-internal-production"],
+      "bound_claims_type": "string",
+      "bound_claims": {
+        "repository_id": "1158150979",
+        "repository_owner_id": "112262929",
+        "repository": "dotcomrow/cloudflare-shell-template-app",
+        "ref": "refs/heads/prod",
+        "workflow_ref": "dotcomrow/cloudflare-shell-template-app/.github/workflows/apple-production-vault-access.yml@refs/heads/prod",
+        "event_name": "workflow_dispatch",
+        "runner_environment": "github-hosted"
+      },
+      "user_claim": "repository",
+      "token_policies": ["apple-production-github-read"],
+      "token_no_default_policy": true,
+      "token_type": "service",
+      "token_ttl": "5m",
+      "token_explicit_max_ttl": "5m"
+    }
 ---
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: apple-preview-github-vault
+  name: apple-github-signing-vault
   namespace: vault
   annotations:
     argocd.argoproj.io/hook: PostSync
@@ -173,9 +256,11 @@ spec:
               vault write "auth/$auth_mount/config" \
                 oidc_discovery_url=https://token.actions.githubusercontent.com \
                 bound_issuer=https://token.actions.githubusercontent.com >/dev/null
-              vault policy write apple-preview-github-read /apple-access/policy.hcl >/dev/null
-              vault write "auth/$auth_mount/role/internal-preview" @/apple-access/role.json >/dev/null
-              echo "Reconciled the Internal Preview Apple release policy and role."
+              for channel in preview production; do
+                vault policy write "apple-$channel-github-read" "/apple-access/$channel-policy.hcl" >/dev/null
+                vault write "auth/$auth_mount/role/internal-$channel" "@/apple-access/$channel-role.json" >/dev/null
+                echo "Reconciled the Internal $channel Apple release policy and role."
+              done
           env:
             - name: VAULT_ADDR
               value: http://vault.vault.svc.cluster.local:8200
@@ -196,4 +281,4 @@ spec:
       volumes:
         - name: resources
           configMap:
-            name: apple-preview-github-vault
+            name: apple-github-signing-vault
