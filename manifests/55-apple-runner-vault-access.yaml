@@ -1,0 +1,199 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: apple-preview-github-teleport
+  namespace: teleport
+data:
+  resources.yaml: |
+    kind: role
+    version: v7
+    metadata:
+      name: apple-preview-github-vault-app
+    spec:
+      options:
+        max_session_ttl: 15m
+      allow:
+        app_labels:
+          app: vault
+    ---
+    kind: bot
+    version: v1
+    metadata:
+      name: apple-preview-github
+    spec:
+      roles: [apple-preview-github-vault-app]
+      max_session_ttl: 15m
+    ---
+    kind: token
+    version: v2
+    metadata:
+      name: apple-preview-github
+    spec:
+      roles: [Bot]
+      bot_name: apple-preview-github
+      join_method: github
+      github:
+        allow:
+          - repository: dotcomrow/cloudflare-shell-template-app
+            ref: refs/heads/prod
+            ref_type: branch
+            workflow: Apple signing Vault access
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: apple-preview-github-teleport
+  namespace: teleport
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 180
+  template:
+    spec:
+      # Reuse the exec identity scoped to the four Teleport server pods.
+      serviceAccountName: teleport-autoupdate-config-apply
+      restartPolicy: Never
+      containers:
+        - name: apply
+          image: alpine/k8s:1.31.4
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              for pod in $(kubectl get pods -n teleport -l app=teleport \
+                -o jsonpath='{range .items[?(@.status.phase=="Running")]}{.metadata.name}{"\n"}{end}' | sort); do
+                case "$pod" in
+                  teleport-0|teleport-1|teleport-2|teleport-3) ;;
+                  *) continue ;;
+                esac
+                if kubectl exec -i -n teleport "$pod" -c teleport -- \
+                  tctl create -f - < /apple-access/resources.yaml; then
+                  exit 0
+                fi
+              done
+              echo "No running Teleport server accepted the Apple runner resources." >&2
+              exit 1
+          resources:
+            requests: {cpu: "25m", memory: "64Mi"}
+            limits: {cpu: "100m", memory: "128Mi"}
+          volumeMounts:
+            - {name: resources, mountPath: /apple-access, readOnly: true}
+      volumes:
+        - name: resources
+          configMap:
+            name: apple-preview-github-teleport
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: apple-preview-github-vault
+  namespace: vault
+data:
+  policy.hcl: |
+    path "secret/data/internal-preview-apple-team-id" {
+      capabilities = ["read"]
+    }
+    path "secret/data/internal-preview-apple-connect-key-id" {
+      capabilities = ["read"]
+    }
+    path "secret/data/internal-preview-apple-connect-issuer-id" {
+      capabilities = ["read"]
+    }
+    path "secret/data/internal-preview-apple-connect-private-key" {
+      capabilities = ["read"]
+    }
+    path "secret/data/internal-preview-apple-distribution-p12" {
+      capabilities = ["read"]
+    }
+    path "secret/data/internal-preview-apple-distribution-password" {
+      capabilities = ["read"]
+    }
+    path "secret/data/internal-preview-apple-provisioning-profile" {
+      capabilities = ["read"]
+    }
+    path "sys/capabilities-self" {
+      capabilities = ["update"]
+    }
+    path "auth/token/revoke-self" {
+      capabilities = ["update"]
+    }
+  role.json: |
+    {
+      "role_type": "jwt",
+      "bound_audiences": ["vault-apple-internal-preview"],
+      "bound_claims_type": "string",
+      "bound_claims": {
+        "repository_id": "1158150979",
+        "repository_owner_id": "112262929",
+        "repository": "dotcomrow/cloudflare-shell-template-app",
+        "ref": "refs/heads/prod",
+        "workflow_ref": "dotcomrow/cloudflare-shell-template-app/.github/workflows/apple-vault-access.yml@refs/heads/prod",
+        "event_name": "workflow_dispatch",
+        "runner_environment": "github-hosted"
+      },
+      "user_claim": "repository",
+      "token_policies": ["apple-preview-github-read"],
+      "token_no_default_policy": true,
+      "token_type": "service",
+      "token_ttl": "5m",
+      "token_explicit_max_ttl": "5m"
+    }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: apple-preview-github-vault
+  namespace: vault
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 180
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - name: apply
+          image: hashicorp/vault:1.21.2
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              auth_mount=jwt-github-apple-releases
+              existing_mounts=$(vault auth list)
+              existing_type=$(printf '%s\n' "$existing_mounts" | awk '$1 == "jwt-github-apple-releases/" {print $2}')
+              case "$existing_type" in
+                "") vault auth enable -path="$auth_mount" jwt >/dev/null ;;
+                jwt) ;;
+                *) echo "Unexpected Vault auth type at the Apple release mount." >&2; exit 1 ;;
+              esac
+              vault write "auth/$auth_mount/config" \
+                oidc_discovery_url=https://token.actions.githubusercontent.com \
+                bound_issuer=https://token.actions.githubusercontent.com >/dev/null
+              vault policy write apple-preview-github-read /apple-access/policy.hcl >/dev/null
+              vault write "auth/$auth_mount/role/internal-preview" @/apple-access/role.json >/dev/null
+              echo "Reconciled the Internal Preview Apple release policy and role."
+          env:
+            - name: VAULT_ADDR
+              value: http://vault.vault.svc.cluster.local:8200
+            - name: VAULT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: vault-root-token
+                  key: VAULT_TOKEN
+          resources:
+            requests: {cpu: "25m", memory: "64Mi"}
+            limits: {cpu: "150m", memory: "128Mi"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: resources, mountPath: /apple-access, readOnly: true}
+      volumes:
+        - name: resources
+          configMap:
+            name: apple-preview-github-vault
