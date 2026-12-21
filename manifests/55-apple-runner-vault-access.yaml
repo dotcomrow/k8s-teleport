@@ -126,25 +126,25 @@ metadata:
   namespace: vault
 data:
   preview-policy.hcl: |
-    path "secret/data/internal-preview-apple-team-id" {
+    path "secret/data/native-store-preview-apple-team-id" {
       capabilities = ["read"]
     }
-    path "secret/data/internal-preview-apple-connect-key-id" {
+    path "secret/data/native-store-preview-apple-connect-key-id" {
       capabilities = ["read"]
     }
-    path "secret/data/internal-preview-apple-connect-issuer-id" {
+    path "secret/data/native-store-preview-apple-connect-issuer-id" {
       capabilities = ["read"]
     }
-    path "secret/data/internal-preview-apple-connect-private-key" {
+    path "secret/data/native-store-preview-apple-connect-private-key" {
       capabilities = ["read"]
     }
-    path "secret/data/internal-preview-apple-distribution-p12" {
+    path "secret/data/native-store-preview-apple-distribution-p12" {
       capabilities = ["read"]
     }
-    path "secret/data/internal-preview-apple-distribution-password" {
+    path "secret/data/native-store-preview-apple-distribution-password" {
       capabilities = ["read"]
     }
-    path "secret/data/internal-preview-apple-provisioning-profile" {
+    path "secret/data/native-store-preview-apple-provisioning-profile-*" {
       capabilities = ["read"]
     }
     path "sys/capabilities-self" {
@@ -175,25 +175,25 @@ data:
       "token_explicit_max_ttl": "5m"
     }
   production-policy.hcl: |
-    path "secret/data/internal-production-apple-team-id" {
+    path "secret/data/native-store-production-apple-team-id" {
       capabilities = ["read"]
     }
-    path "secret/data/internal-production-apple-connect-key-id" {
+    path "secret/data/native-store-production-apple-connect-key-id" {
       capabilities = ["read"]
     }
-    path "secret/data/internal-production-apple-connect-issuer-id" {
+    path "secret/data/native-store-production-apple-connect-issuer-id" {
       capabilities = ["read"]
     }
-    path "secret/data/internal-production-apple-connect-private-key" {
+    path "secret/data/native-store-production-apple-connect-private-key" {
       capabilities = ["read"]
     }
-    path "secret/data/internal-production-apple-distribution-p12" {
+    path "secret/data/native-store-production-apple-distribution-p12" {
       capabilities = ["read"]
     }
-    path "secret/data/internal-production-apple-distribution-password" {
+    path "secret/data/native-store-production-apple-distribution-password" {
       capabilities = ["read"]
     }
-    path "secret/data/internal-production-apple-provisioning-profile" {
+    path "secret/data/native-store-production-apple-provisioning-profile-*" {
       capabilities = ["read"]
     }
     path "sys/capabilities-self" {
@@ -259,7 +259,7 @@ spec:
               for channel in preview production; do
                 vault policy write "apple-$channel-github-read" "/apple-access/$channel-policy.hcl" >/dev/null
                 vault write "auth/$auth_mount/role/internal-$channel" "@/apple-access/$channel-role.json" >/dev/null
-                echo "Reconciled the Internal $channel Apple release policy and role."
+                echo "Reconciled the shared $channel Apple release policy and role."
               done
           env:
             - name: VAULT_ADDR
