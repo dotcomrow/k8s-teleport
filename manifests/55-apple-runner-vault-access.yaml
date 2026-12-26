@@ -38,6 +38,10 @@ data:
             ref: refs/heads/prod
             ref_type: branch
             workflow: Apple signing Vault access
+          - repository: dotcomrow/cloudflare-shell-template-app
+            ref: refs/heads/prod
+            ref_type: branch
+            workflow: Apple App Store build and upload
     ---
     kind: role
     version: v7
@@ -72,6 +76,10 @@ data:
             ref: refs/heads/prod
             ref_type: branch
             workflow: Apple production signing Vault access
+          - repository: dotcomrow/cloudflare-shell-template-app
+            ref: refs/heads/prod
+            ref_type: branch
+            workflow: Apple App Store build and upload
 ---
 apiVersion: batch/v1
 kind: Job
@@ -174,6 +182,31 @@ data:
       "token_ttl": "5m",
       "token_explicit_max_ttl": "5m"
     }
+  preview-release-role.json: |
+    {
+      "role_type": "jwt",
+      "bound_audiences": [
+        "vault-apple-release-preview"
+      ],
+      "bound_claims_type": "string",
+      "bound_claims": {
+        "repository_id": "1158150979",
+        "repository_owner_id": "112262929",
+        "repository": "dotcomrow/cloudflare-shell-template-app",
+        "ref": "refs/heads/prod",
+        "workflow_ref": "dotcomrow/cloudflare-shell-template-app/.github/workflows/apple-store-release.yml@refs/heads/prod",
+        "event_name": "workflow_dispatch",
+        "runner_environment": "github-hosted"
+      },
+      "user_claim": "repository",
+      "token_policies": [
+        "apple-preview-github-read"
+      ],
+      "token_no_default_policy": true,
+      "token_type": "service",
+      "token_ttl": "5m",
+      "token_explicit_max_ttl": "5m"
+    }
   production-policy.hcl: |
     path "secret/data/native-store-production-apple-team-id" {
       capabilities = ["read"]
@@ -223,6 +256,31 @@ data:
       "token_ttl": "5m",
       "token_explicit_max_ttl": "5m"
     }
+  production-release-role.json: |
+    {
+      "role_type": "jwt",
+      "bound_audiences": [
+        "vault-apple-release-production"
+      ],
+      "bound_claims_type": "string",
+      "bound_claims": {
+        "repository_id": "1158150979",
+        "repository_owner_id": "112262929",
+        "repository": "dotcomrow/cloudflare-shell-template-app",
+        "ref": "refs/heads/prod",
+        "workflow_ref": "dotcomrow/cloudflare-shell-template-app/.github/workflows/apple-store-release.yml@refs/heads/prod",
+        "event_name": "workflow_dispatch",
+        "runner_environment": "github-hosted"
+      },
+      "user_claim": "repository",
+      "token_policies": [
+        "apple-production-github-read"
+      ],
+      "token_no_default_policy": true,
+      "token_type": "service",
+      "token_ttl": "5m",
+      "token_explicit_max_ttl": "5m"
+    }
 ---
 apiVersion: batch/v1
 kind: Job
@@ -259,6 +317,7 @@ spec:
               for channel in preview production; do
                 vault policy write "apple-$channel-github-read" "/apple-access/$channel-policy.hcl" >/dev/null
                 vault write "auth/$auth_mount/role/internal-$channel" "@/apple-access/$channel-role.json" >/dev/null
+                vault write "auth/$auth_mount/role/release-$channel" "@/apple-access/$channel-release-role.json" >/dev/null
                 echo "Reconciled the shared $channel Apple release policy and role."
               done
           env:
@@ -282,3 +341,4 @@ spec:
         - name: resources
           configMap:
             name: apple-github-signing-vault
+
